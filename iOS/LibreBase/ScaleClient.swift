@@ -407,6 +407,16 @@ final class ScaleClient: NSObject, ObservableObject {
             return
         }
 
+        // QardioBase X (#81): live frames while the weight settles are shown but
+        // never finalized; only the frame marked final is saved. Once that frame
+        // has opened a session, a stray live frame mustn't replace its reading.
+        if compositionDialect == .qardioX, StandardScaleProfile.isQardioXLiveFrame(data) {
+            guard !sessionActive, isValidWeight(weight.kg) else { return }
+            lastReading = ScaleReading(weightKg: weight.kg, timestamp: Date(), composition: nil)
+            status = String(localized: "Measuring…")
+            return
+        }
+
         // The scale stays connected between weigh-ins. Finalizing needs a quiet
         // spell, so a frame that differs from the one already saved is a new
         // weigh-in; an identical one is a retransmission. (A second weigh-in

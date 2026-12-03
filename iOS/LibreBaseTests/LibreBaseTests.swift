@@ -303,6 +303,27 @@ struct LibreBaseTests {
         #expect(UserData.writes(for: .init(heightCm: 170, dateOfBirth: nil, sex: nil)).map(\.uuid) == ["2A8E"])
     }
 
+    // MARK: - Live vs final weight frames (QardioBase X, issue #81)
+
+    @Test func qardioXOnlyTheFinalFrameIsAMeasurement() throws {
+        let x = StandardScaleProfile.MassResolution(kgPerUnit: 0.05, lbPerUnit: 0.1)
+        func frame(_ hex: String) -> Data { Data(hex.split(separator: " ").map { UInt8($0, radix: 16)! }) }
+        // From the #81 capture: settling, held, held again, then the measurement.
+        let live = ["0e 8b 03 ea 07 0c 03 10 12 2b 02 00 00 00 00",
+                    "0e 7c 08 ea 07 0c 03 10 12 2b 02 00 00 00 00",
+                    "4e 7c 08 ea 07 0c 03 10 12 2b 02 00 00 00 00",
+                    "8e 7c 08 ea 07 0c 03 10 12 2b 02 00 00 00 00"].map(frame)
+        let final = frame("2e 7c 08 ea 07 0c 03 10 13 16 02 44 01 b7 00")
+        #expect(live.allSatisfy(StandardScaleProfile.isQardioXLiveFrame))
+        #expect(!StandardScaleProfile.isQardioXLiveFrame(final))
+        let weight = try #require(StandardScaleProfile.parseWeight(final, resolution: x))
+        #expect(abs(weight.kg - 108.6) < 0.0001)
+        #expect(weight.userIndex == 2)
+        // The final frame carries its own timestamp, later than the live frames'.
+        let liveWeight = try #require(StandardScaleProfile.parseWeight(live[3], resolution: x))
+        #expect(try #require(weight.timestamp) > (try #require(liveWeight.timestamp)))
+    }
+
     // MARK: - Unattributed weigh-ins (QardioBase X, issue #61)
 
     @Test func replayedUnattributedWeighInsShareOneKey() throws {
