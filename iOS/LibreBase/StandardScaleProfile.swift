@@ -88,6 +88,16 @@ enum StandardScaleProfile {
         return Weight(kg: kg, timestamp: timestamp, userIndex: userIndex)
     }
 
+    /// QardioBase X (#81): while the weight settles, the scale streams live
+    /// frames that share the session's start timestamp (flags 0x0E, then 0x4E and
+    /// 0x8E once the value holds). The measurement itself is one frame with bit 5
+    /// (0x20) set, a new timestamp, and BMI/height; Body Composition follows it.
+    /// Only that frame may be saved.
+    static func isQardioXLiveFrame(_ data: Data) -> Bool {
+        guard let flags = data.first else { return false }
+        return flags & 0x20 == 0
+    }
+
     // MARK: - Body Composition Measurement (0x2A9C)
 
     /// How a scale deviates from the Body Composition spec.
