@@ -77,13 +77,34 @@ final class Health: ObservableObject {
         return await withCheckedContinuation { cont in
             let query = HKSampleQuery(sampleType: type, predicate: predicate,
                                       limit: HKObjectQueryNoLimit, sortDescriptors: [sort]) { _, samples, _ in
+                let own = HKSource.default()
                 let weighIns = (samples as? [HKQuantitySample] ?? []).map {
                     WeighIn(id: $0.uuid, date: $0.endDate,
-                            weightKg: $0.quantity.doubleValue(for: .gramUnit(with: .kilo)))
+                            weightKg: $0.quantity.doubleValue(for: .gramUnit(with: .kilo)),
+                            isOwn: $0.sourceRevision.source == own)
                 }
                 cont.resume(returning: weighIns)
             }
             self.store.execute(query)
+        }
+    }
+
+    /// Delete a weigh-in LibreBase saved, with the body composition saved beside
+    /// it (same timestamp), e.g. someone else's weight the scale gave this user
+    /// (#84). HealthKit only lets an app delete its own samples.
+    func deleteWeighIn(_ weighIn: WeighIn) async throws {
+        try await store.deleteObjects(of: HKQuantityType(.bodyMass),
+                                      predicate: HKQuery.predicateForObject(with: weighIn.id))
+        // Composition is saved with the weight's timestamp; a second either side
+        // absorbs any rounding without reaching another weigh-in.
+        let atTime = HKQuery.predicateForSamples(withStart: weighIn.date.addingTimeInterval(-1),
+                                                 end: weighIn.date.addingTimeInterval(1),
+                                                 options: [.strictStartDate, .strictEndDate])
+        let predicate = NSCompoundPredicate(andPredicateWithSubpredicates: [
+            HKQuery.predicateForObjects(from: HKSource.default()), atTime])
+        for type in [HKQuantityType(.bodyFatPercentage), HKQuantityType(.leanBodyMass), HKQuantityType(.heartRate)]
+        where store.authorizationStatus(for: type) == .sharingAuthorized {
+            _ = try? await store.deleteObjects(of: type, predicate: predicate)
         }
     }
 
@@ -135,4 +156,6 @@ struct WeighIn: Identifiable, Equatable {
     let id: UUID
     let date: Date
     let weightKg: Double
+    /// Saved by LibreBase, so the app may delete it (#84).
+    var isOwn = false
 }

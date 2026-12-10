@@ -37,6 +37,8 @@ struct HistoryView: View {
     @State private var range: Range = .quarter
     @State private var weighIns: [WeighIn] = []
     @State private var isLoading = true
+    @State private var pendingDelete: WeighIn?
+    @State private var deleteError: String?
 
     private var unit: String { useMetric ? "kg" : "lb" }
 
@@ -98,8 +100,23 @@ struct HistoryView: View {
                         if let changeLine { Text(changeLine) }
                     }
 
-                    Section("Weigh-ins") {
-                        ForEach(weighIns) { row($0) }
+                    Section {
+                        ForEach(weighIns) { w in
+                            row(w)
+                                .swipeActions {
+                                    if w.isOwn {
+                                        Button("Delete", systemImage: "trash", role: .destructive) {
+                                            pendingDelete = w
+                                        }
+                                    }
+                                }
+                        }
+                    } header: {
+                        Text("Weigh-ins")
+                    } footer: {
+                        if weighIns.contains(where: \.isOwn) {
+                            Text("Not your weight? Swipe left on a weigh-in LibreBase saved to delete it from Apple Health.")
+                        }
                     }
                 }
             }
@@ -111,6 +128,21 @@ struct HistoryView: View {
                 }
             }
             .task(id: range) { await load() }
+            .confirmationDialog("Delete this weigh-in?",
+                                isPresented: Binding(get: { pendingDelete != nil },
+                                                     set: { if !$0 { pendingDelete = nil } }),
+                                titleVisibility: .visible,
+                                presenting: pendingDelete) { w in
+                Button("Delete", role: .destructive) { Task { await delete(w) } }
+            } message: { w in
+                Text("\(String(format: "%.1f %@", display(w.weightKg), unit)) and its body composition will be removed from Apple Health.")
+            }
+            .alert("Couldn't delete", isPresented: Binding(get: { deleteError != nil },
+                                                           set: { if !$0 { deleteError = nil } })) {
+                Button("OK", role: .cancel) {}
+            } message: {
+                Text(deleteError ?? "")
+            }
         }
     }
 
@@ -154,6 +186,15 @@ struct HistoryView: View {
             }
         }
         .accessibilityElement(children: .combine)
+    }
+
+    private func delete(_ w: WeighIn) async {
+        do {
+            try await health.deleteWeighIn(w)
+            weighIns.removeAll { $0.id == w.id }
+        } catch {
+            deleteError = error.localizedDescription
+        }
     }
 
     private func load() async {
