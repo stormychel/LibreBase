@@ -69,6 +69,25 @@ struct LibreBaseTests {
         #expect(reading.scaleUser == ScaleUser(id: "u-1", name: "daddy"))
     }
 
+    @Test func keepsCompositionPerWeighIn() throws {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("comp-\(UUID().uuidString).json")
+        defer { try? FileManager.default.removeItem(at: url) }
+        let t = Date(timeIntervalSince1970: 1_765_600_000.4)
+        let store = CompositionStore(url: url)
+        store.record(BodyComposition(fatPct: 22, waterPct: 50, musclePct: 37, bonePct: 4), weightKg: 71.4, at: t)
+        store.record(BodyComposition(), weightKg: 70, at: t.addingTimeInterval(3600))
+
+        // Survives a relaunch, and matches the Health sample's time within a second.
+        let reloaded = CompositionStore(url: url)
+        let c = try #require(reloaded.composition(at: t.addingTimeInterval(0.8)))
+        #expect(c.waterPct == 50 && c.bonePct == 4)
+        #expect(abs((c.leanMassKg ?? 0) - 71.4 * 0.78) < 0.001)
+        #expect(reloaded.composition(at: t.addingTimeInterval(3600)) == nil)
+
+        reloaded.remove(at: t)
+        #expect(CompositionStore(url: url).composition(at: t) == nil)
+    }
+
     @Test func skipsAResultReadAgainOnReconnect() throws {
         let defaults = freshDefaults()
         let first = try #require(QardioResult.parse(b200))
