@@ -63,6 +63,7 @@ enum QardioResult {
         if let id = text(json["userid"]) {
             reading.scaleUser = ScaleUser(id: id, name: text(json["user"]) ?? "Unnamed")
         }
+        reading.resultID = text(json["id"])
         return reading
     }
 
@@ -82,6 +83,38 @@ enum QardioResult {
         if let string = value as? String { s = string } else { s = (value as? NSNumber)?.stringValue }
         guard let trimmed = s?.trimmingCharacters(in: .whitespaces), !trimmed.isEmpty else { return nil }
         return trimmed
+    }
+}
+
+/// Remembers the last result saved, across connections and relaunches. The
+/// scale may still be at "done" when the link comes up again after a weigh-in,
+/// and its result is read once on every connect, so the same weigh-in can
+/// arrive twice (#87).
+enum QardioResultDedup {
+    static let lastIDKey = "lastQardioResultID"
+    static let lastFallbackKey = "lastQardioResultFallback"
+    /// Without an id (B100 firmware), the same weight and user this soon after
+    /// the last saved result is taken to be that result read again.
+    static let fallbackWindow: TimeInterval = 180
+
+    /// True when `reading` is the result already saved; otherwise it's
+    /// remembered as the latest one.
+    static func isRepeat(_ reading: ScaleReading, now: Date = Date(),
+                         defaults: UserDefaults = .standard) -> Bool {
+        if let id = reading.resultID {
+            if defaults.string(forKey: lastIDKey) == id { return true }
+            defaults.set(id, forKey: lastIDKey)
+            return false
+        }
+        let key = "\(Int((reading.weightKg * 100).rounded()))|\(reading.scaleUser?.id ?? "")"
+        if let last = defaults.dictionary(forKey: lastFallbackKey),
+           last["key"] as? String == key,
+           let at = last["at"] as? Double,
+           now.timeIntervalSince1970 - at < fallbackWindow {
+            return true
+        }
+        defaults.set(["key": key, "at": now.timeIntervalSince1970], forKey: lastFallbackKey)
+        return false
     }
 }
 
