@@ -266,6 +266,7 @@ struct HistoryView: View {
             CompositionStore.shared.remove(at: w.date)
             compositions[w.id] = nil
             weighIns.removeAll { $0.id == w.id }
+            if !availableMetrics.contains(metric) { metric = .weight }
         } catch {
             deleteError = error.localizedDescription
         }
