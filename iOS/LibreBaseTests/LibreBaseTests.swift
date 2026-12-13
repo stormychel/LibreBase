@@ -69,6 +69,25 @@ struct LibreBaseTests {
         #expect(reading.scaleUser == ScaleUser(id: "u-1", name: "daddy"))
     }
 
+    @Test func skipsAResultReadAgainOnReconnect() throws {
+        let defaults = freshDefaults()
+        let first = try #require(QardioResult.parse(b200))
+        #expect(first.resultID == "18335650007791743290529")
+        #expect(!QardioResultDedup.isRepeat(first, defaults: defaults))
+        #expect(QardioResultDedup.isRepeat(try #require(QardioResult.parse(b200)), defaults: defaults))
+        let next = try #require(QardioResult.parse(Data(#"{"id":"18335650007791743299999","weight":"71.4"}"#.utf8)))
+        #expect(!QardioResultDedup.isRepeat(next, defaults: defaults))
+    }
+
+    @Test func skipsAnIDlessResultReadAgainSoonAfter() throws {
+        let defaults = freshDefaults()
+        let t = Date()
+        let reading = try #require(QardioResult.parse(b100))
+        #expect(!QardioResultDedup.isRepeat(reading, now: t, defaults: defaults))
+        #expect(QardioResultDedup.isRepeat(reading, now: t.addingTimeInterval(60), defaults: defaults))
+        #expect(!QardioResultDedup.isRepeat(reading, now: t.addingTimeInterval(600), defaults: defaults))
+    }
+
     @Test func discardsCompositionOnImplausibleImpedance() throws {
         let reading = try #require(QardioResult.parse(b100))
         #expect(reading.weightKg == 76.0)

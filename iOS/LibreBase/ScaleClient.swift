@@ -16,6 +16,8 @@ struct ScaleReading {
     /// Only set by scales that report it (QardioBase result JSON).
     var composition: BodyComposition?
     var scaleUser: ScaleUser?
+    /// The QardioBase result's own `id`, unique per weigh-in (#87).
+    var resultID: String?
 
     /// Physiologically plausible adult weight range, also rejects SFLOAT/NaN junk.
     static func isPlausibleWeight(_ kg: Double) -> Bool {
@@ -677,6 +679,13 @@ final class ScaleClient: NSObject, ObservableObject {
         // if a second result read is already in flight, it must see the flag set
         // here, not later inside the async block, or it would save twice.
         didFinalizeSession = true
+
+        // Read again on a later connect while the scale still shows "done":
+        // already saved, so don't save it twice (#87).
+        if QardioResultDedup.isRepeat(reading) {
+            log("qardio measurement JSON already saved — skipped")
+            return
+        }
 
         DispatchQueue.main.async {
             self.lastReading = reading
