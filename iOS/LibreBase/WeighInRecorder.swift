@@ -53,6 +53,9 @@ final class WeighInRecorder: ObservableObject {
             do {
                 try await health.saveWeight(kg: reading.weightKg, date: reading.timestamp)
                 if let composition = reading.composition {
+                    // Kept here too: Health has no types for water, muscle and bone (#86).
+                    CompositionStore.shared.record(composition, weightKg: reading.weightKg,
+                                                   at: reading.timestamp)
                     await health.saveComposition(composition, weightKg: reading.weightKg,
                                                  date: reading.timestamp)
                 }

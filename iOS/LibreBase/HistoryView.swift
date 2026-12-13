@@ -34,7 +34,20 @@ struct HistoryView: View {
         }
     }
 
+    /// What the chart plots. Composition comes from `CompositionStore` (#86).
+    enum Metric: String, CaseIterable, Identifiable {
+        case weight = "Weight"
+        case fat = "Fat"
+        case water = "Water"
+        case muscle = "Muscle"
+        case bone = "Bone"
+
+        var id: Self { self }
+    }
+
     @State private var range: Range = .quarter
+    @State private var metric: Metric = .weight
+    @State private var compositions: [UUID: StoredComposition] = [:]
     @State private var weighIns: [WeighIn] = []
     @State private var isLoading = true
     @State private var pendingDelete: WeighIn?
@@ -50,17 +63,58 @@ struct HistoryView: View {
         return kg / (m * m)
     }
 
+    /// The charted value for a weigh-in, nil when it has none for this metric.
+    private func value(_ w: WeighIn) -> Double? {
+        switch metric {
+        case .weight: return display(w.weightKg)
+        case .fat:    return compositions[w.id]?.fatPct
+        case .water:  return compositions[w.id]?.waterPct
+        case .muscle: return compositions[w.id]?.musclePct
+        case .bone:   return compositions[w.id]?.bonePct
+        }
+    }
+
+    private var metricUnit: String { metric == .weight ? unit : "%" }
+
+    private struct Point: Identifiable {
+        let id: UUID
+        let date: Date
+        let value: Double
+    }
+
+    /// Weigh-ins with a value for the chosen metric, newest first.
+    private var points: [Point] {
+        weighIns.compactMap { w in value(w).map { Point(id: w.id, date: w.date, value: $0) } }
+    }
+
+    /// Composition metrics any weigh-in in range has; the picker only appears
+    /// when there is something besides weight to show.
+    private var availableMetrics: [Metric] {
+        Metric.allCases.filter { m in
+            m == .weight || compositions.values.contains { c in
+                switch m {
+                case .weight: return true
+                case .fat:    return c.fatPct != nil
+                case .water:  return c.waterPct != nil
+                case .muscle: return c.musclePct != nil
+                case .bone:   return c.bonePct != nil
+                }
+            }
+        }
+    }
+
     /// Change over the range, oldest to newest weigh-in.
     private var changeLine: String? {
-        guard let newest = weighIns.first, let oldest = weighIns.last, weighIns.count > 1 else { return nil }
-        let delta = display(newest.weightKg) - display(oldest.weightKg)
-        return String(format: "%@%.1f %@ over %@", delta > 0 ? "+" : "", delta, unit, range.rawValue)
+        let p = points
+        guard let newest = p.first, let oldest = p.last, p.count > 1 else { return nil }
+        let delta = newest.value - oldest.value
+        return String(format: "%@%.1f %@ over %@", delta > 0 ? "+" : "", delta, metricUnit, range.rawValue)
     }
 
     /// Y axis padded around the data so small changes stay visible instead of
     /// being flattened against a zero baseline.
     private var yDomain: ClosedRange<Double> {
-        let values = weighIns.map { display($0.weightKg) }
+        let values = points.map(\.value)
         guard let lo = values.min(), let hi = values.max() else { return 0...1 }
         let pad = max((hi - lo) * 0.2, 1)
         return (lo - pad)...(hi + pad)
@@ -93,16 +147,33 @@ struct HistoryView: View {
                     }
                 } else {
                     Section {
-                        chart
-                            .frame(height: 200)
-                            .padding(.vertical, 8)
+                        if availableMetrics.count > 1 {
+                            Picker("Chart", selection: $metric) {
+                                ForEach(availableMetrics) { Text(LocalizedStringKey($0.rawValue)).tag($0) }
+                            }
+                            .pickerStyle(.segmented)
+                        }
+                        if points.isEmpty {
+                            Text("No \(metric.rawValue.lowercased()) readings in the last \(range.rawValue).")
+                                .foregroundStyle(.secondary)
+                                .frame(maxWidth: .infinity, minHeight: 200)
+                        } else {
+                            chart
+                                .frame(height: 200)
+                                .padding(.vertical, 8)
+                        }
                     } footer: {
                         if let changeLine { Text(changeLine) }
                     }
 
                     Section {
                         ForEach(weighIns) { w in
-                            row(w)
+                            NavigationLink {
+                                WeighInDetailView(weighIn: w, composition: compositions[w.id],
+                                                  useMetric: useMetric, bmi: bmi(w.weightKg))
+                            } label: {
+                                row(w)
+                            }
                                 .swipeActions {
                                     if w.isOwn {
                                         Button("Delete", systemImage: "trash", role: .destructive) {
@@ -147,23 +218,24 @@ struct HistoryView: View {
     }
 
     private var chart: some View {
-        Chart(weighIns) { w in
+        let p = points
+        return Chart(p) { point in
             LineMark(
-                x: .value("Date", w.date),
-                y: .value("Weight", display(w.weightKg))
+                x: .value("Date", point.date),
+                y: .value(metric.rawValue, point.value)
             )
             .interpolationMethod(.monotone)
             .foregroundStyle(Brand.gradient)
 
             PointMark(
-                x: .value("Date", w.date),
-                y: .value("Weight", display(w.weightKg))
+                x: .value("Date", point.date),
+                y: .value(metric.rawValue, point.value)
             )
-            .symbolSize(weighIns.count > 40 ? 12 : 30)
+            .symbolSize(p.count > 40 ? 12 : 30)
             .foregroundStyle(Brand.teal)
         }
         .chartYScale(domain: yDomain)
-        .chartYAxisLabel(unit)
+        .chartYAxisLabel(metricUnit)
     }
 
     private func row(_ w: WeighIn) -> some View {
@@ -191,6 +263,8 @@ struct HistoryView: View {
     private func delete(_ w: WeighIn) async {
         do {
             try await health.deleteWeighIn(w)
+            CompositionStore.shared.remove(at: w.date)
+            compositions[w.id] = nil
             weighIns.removeAll { $0.id == w.id }
         } catch {
             deleteError = error.localizedDescription
@@ -207,6 +281,11 @@ struct HistoryView: View {
         // it ran, the newer load owns the state, so drop this stale result.
         guard !Task.isCancelled else { return }
         weighIns = result
+        let store = CompositionStore.shared
+        compositions = Dictionary(uniqueKeysWithValues: result.compactMap { w in
+            (w.isOwn || ScreenshotMode.isActive) ? store.composition(at: w.date).map { (w.id, $0) } : nil
+        })
+        if !availableMetrics.contains(metric) { metric = .weight }
         isLoading = false
     }
 }
