@@ -25,6 +25,28 @@ final class WeighInRecorder: ObservableObject {
 
     func install() {
         scale.onFinalReading = { [weak self] reading in self?.record(reading) }
+        scale.onCompositionUpdate = { [weak self] reading in self?.addComposition(reading) }
+    }
+
+    /// Body composition that arrived after its weigh-in was saved without it
+    /// (#90): add it to that weigh-in, under the same rules as the weigh-in.
+    private func addComposition(_ reading: ScaleReading) {
+        guard let composition = reading.composition else { return }
+        // Not saved yet (auto-save off): the pending weigh-in takes it along.
+        if var pending = unsavedReading, pending.resultID == reading.resultID {
+            pending.composition = composition
+            unsavedReading = pending
+            return
+        }
+        // Someone else's weigh-in, or one auto-save didn't write: nothing to add to.
+        guard ScaleUserBinding.decide(for: reading.scaleUser) == .save,
+              UserDefaults.standard.object(forKey: "autoSaveToHealth") as? Bool ?? true
+        else { return }
+        Task { @MainActor in
+            CompositionStore.shared.record(composition, weightKg: reading.weightKg, at: reading.timestamp)
+            await health.saveComposition(composition, weightKg: reading.weightKg, date: reading.timestamp)
+            scale.status = String(localized: "Body composition added to Apple Health")
+        }
     }
 
     private func record(_ reading: ScaleReading) {

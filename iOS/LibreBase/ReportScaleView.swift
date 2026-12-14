@@ -227,7 +227,7 @@ struct ReportScaleView: View {
     // MARK: - Report
 
     private func sendReport() {
-        let full = reportBody + "\n\n— Bluetooth capture —\n" + scale.reconLog.joined(separator: "\n")
+        let full = reportBody + "\n\n— Bluetooth capture —\n" + captureText
         UIPasteboard.general.string = full
         if MFMailComposeViewController.canSendMail() {
             showMail = true
@@ -252,9 +252,20 @@ struct ReportScaleView: View {
     }
 
     private var reportAttachment: MailView.Attachment? {
-        let text = scale.reconLog.joined(separator: "\n")
+        let text = captureText
         guard let data = text.data(using: .utf8), !text.isEmpty else { return nil }
         return .init(data: data, mimeType: "text/plain", fileName: "librebase-capture.txt")
+    }
+
+    /// The live capture, then the last results the scale sent, so a weigh-in
+    /// that went wrong earlier can be reported without catching it again (#90).
+    private var captureText: String {
+        var lines = scale.reconLog
+        let results = QardioResultLog.entries()
+        if !results.isEmpty {
+            lines += ["", "— Recent scale results —"] + results
+        }
+        return lines.joined(separator: "\n")
     }
 
     /// Hardware identifier (for example "iPhone16,2") — more useful than the generic

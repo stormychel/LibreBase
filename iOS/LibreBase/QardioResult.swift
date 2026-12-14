@@ -89,32 +89,73 @@ enum QardioResult {
 /// Remembers the last result saved, across connections and relaunches. The
 /// scale may still be at "done" when the link comes up again after a weigh-in,
 /// and its result is read once on every connect, so the same weigh-in can
-/// arrive twice (#87).
+/// arrive twice (#87). The first read can also come before the scale has
+/// finished body composition, so a later read of the same result may carry the
+/// body fat the first one lacked (#90).
 enum QardioResultDedup {
     static let lastIDKey = "lastQardioResultID"
+    static let lastSavedAtKey = "lastQardioResultSavedAt"
+    static let lastHadCompositionKey = "lastQardioResultHadComposition"
     static let lastFallbackKey = "lastQardioResultFallback"
     /// Without an id (B100 firmware), the same weight and user this soon after
     /// the last saved result is taken to be that result read again.
     static let fallbackWindow: TimeInterval = 180
 
-    /// True when `reading` is the result already saved; otherwise it's
-    /// remembered as the latest one.
-    static func isRepeat(_ reading: ScaleReading, now: Date = Date(),
-                         defaults: UserDefaults = .standard) -> Bool {
+    enum Outcome: Equatable {
+        /// A weigh-in not seen before: save it.
+        case new
+        /// The result already saved, read again: skip it.
+        case repeated
+        /// The result already saved without body composition, read again with
+        /// it: add the composition to the weigh-in saved at `savedAt`.
+        case addsComposition(savedAt: Date)
+    }
+
+    /// Classifies `reading` against the last result saved, and remembers it
+    /// when it's new or now carries the body composition.
+    static func check(_ reading: ScaleReading, now: Date = Date(),
+                      defaults: UserDefaults = .standard) -> Outcome {
         if let id = reading.resultID {
-            if defaults.string(forKey: lastIDKey) == id { return true }
+            if defaults.string(forKey: lastIDKey) == id {
+                guard reading.composition != nil, !defaults.bool(forKey: lastHadCompositionKey),
+                      let savedAt = defaults.object(forKey: lastSavedAtKey) as? Date
+                else { return .repeated }
+                defaults.set(true, forKey: lastHadCompositionKey)
+                return .addsComposition(savedAt: savedAt)
+            }
             defaults.set(id, forKey: lastIDKey)
-            return false
+            defaults.set(reading.timestamp, forKey: lastSavedAtKey)
+            defaults.set(reading.composition != nil, forKey: lastHadCompositionKey)
+            return .new
         }
         let key = "\(Int((reading.weightKg * 100).rounded()))|\(reading.scaleUser?.id ?? "")"
         if let last = defaults.dictionary(forKey: lastFallbackKey),
            last["key"] as? String == key,
            let at = last["at"] as? Double,
            now.timeIntervalSince1970 - at < fallbackWindow {
-            return true
+            return .repeated
         }
         defaults.set(["key": key, "at": now.timeIntervalSince1970], forKey: lastFallbackKey)
-        return false
+        return .new
+    }
+}
+
+/// The last few result JSONs the scale sent, as read, kept for "Report your
+/// scale": a weigh-in that went wrong can be reported afterwards without having
+/// to catch it again in a live capture (#90).
+enum QardioResultLog {
+    static let key = "recentQardioResults"
+    static let limit = 10
+
+    static func append(_ json: String, trigger: String, at date: Date = Date(),
+                       defaults: UserDefaults = .standard) {
+        var lines = entries(defaults: defaults)
+        lines.append("\(date.ISO8601Format()) [\(trigger)] \(json)")
+        defaults.set(Array(lines.suffix(limit)), forKey: key)
+    }
+
+    static func entries(defaults: UserDefaults = .standard) -> [String] {
+        defaults.stringArray(forKey: key) ?? []
     }
 }
 

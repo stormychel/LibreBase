@@ -12,7 +12,7 @@ import Foundation
 /// A single stabilized weigh-in from the scale.
 struct ScaleReading {
     let weightKg: Double
-    let timestamp: Date
+    var timestamp: Date
     /// Only set by scales that report it (QardioBase result JSON).
     var composition: BodyComposition?
     var scaleUser: ScaleUser?
@@ -64,6 +64,9 @@ final class ScaleClient: NSObject, ObservableObject {
 
     /// Fires once per weigh-in when the scale stops sending updates.
     var onFinalReading: ((ScaleReading) -> Void)?
+    /// A result already saved without body composition, read again with it
+    /// (#90). Its timestamp is the saved weigh-in's.
+    var onCompositionUpdate: ((ScaleReading) -> Void)?
     /// Written to a User Data scale (QardioBase X) after each consent, so its
     /// body composition uses the real height, age and sex (#60).
     var userProfile: StandardScaleProfile.UserProfile? {
@@ -176,6 +179,11 @@ final class ScaleClient: NSObject, ObservableObject {
     /// a later session's result.
     private var didRetryResultRead = false
     private var resultRetryWorkItem: DispatchWorkItem?
+    /// The session's result was saved without body composition: a later read
+    /// may still carry it, so it isn't ignored like other repeats (#90).
+    private var finalizedWithoutComposition = false
+    /// What prompted the pending result read, for the result log.
+    private var resultReadTrigger = "done"
 
     // Connect timeout
     private var connectTimeoutWorkItem: DispatchWorkItem?
@@ -286,6 +294,7 @@ final class ScaleClient: NSObject, ObservableObject {
         sessionActive = false
         qardioMeasurementActive = false
         didFinalizeSession = false
+        finalizedWithoutComposition = false
         qardioEngineeringChar = nil
         qardioMeasurementChar = nil
         lastReading = nil
@@ -651,11 +660,12 @@ final class ScaleClient: NSObject, ObservableObject {
         data.map { String(format: "%02x", $0) }.joined(separator: " ")
     }
 
-    private func readQardioMeasurementJSON() {
+    private func readQardioMeasurementJSON(trigger: String) {
         guard let peripheral, let qardioMeasurementChar else {
             log("qardio measurement JSON: B24F98BE characteristic not discovered")
             return
         }
+        resultReadTrigger = trigger
         peripheral.readValue(for: qardioMeasurementChar)
     }
 
@@ -663,8 +673,12 @@ final class ScaleClient: NSObject, ObservableObject {
     /// plain UTF-8 JSON, e.g. {"weight":"76.0","bmi":"19.3",...} — decoded by
     /// `QardioResult`.
     private func parseQardioMeasurementJSON(_ data: Data) {
-        // The result is read on two triggers per weigh-in; only save it once.
-        guard !didFinalizeSession else { return }
+        // The result is read on two triggers per weigh-in; only save it once,
+        // unless it was saved without body composition (#90).
+        guard !didFinalizeSession || finalizedWithoutComposition else { return }
+        if let text = String(data: data, encoding: .utf8), !text.isEmpty {
+            QardioResultLog.append(text, trigger: resultReadTrigger)
+        }
 
         guard let reading = QardioResult.parse(data) else {
             if let text = String(data: data, encoding: .utf8), !text.isEmpty {
@@ -681,10 +695,35 @@ final class ScaleClient: NSObject, ObservableObject {
         didFinalizeSession = true
 
         // Read again on a later connect while the scale still shows "done":
-        // already saved, so don't save it twice (#87).
-        if QardioResultDedup.isRepeat(reading) {
+        // already saved, so don't save it twice (#87). But a first read can
+        // come before the scale has finished body composition: a later read
+        // that has it adds it to the saved weigh-in (#90).
+        switch QardioResultDedup.check(reading) {
+        case .repeated:
             log("qardio measurement JSON already saved — skipped")
             return
+        case .addsComposition(let savedAt):
+            log("qardio measurement JSON now has body composition — added to the saved weigh-in")
+            finalizedWithoutComposition = false
+            var update = reading
+            update.timestamp = savedAt
+            DispatchQueue.main.async { self.onCompositionUpdate?(update) }
+            return
+        case .new:
+            break
+        }
+
+        finalizedWithoutComposition = reading.composition == nil && reading.resultID != nil
+        if finalizedWithoutComposition {
+            // One more read in a moment, in case the scale was still working
+            // out body composition when it was read (#90).
+            resultRetryWorkItem?.cancel()
+            let work = DispatchWorkItem { [weak self] in
+                guard let self, self.finalizedWithoutComposition else { return }
+                self.readQardioMeasurementJSON(trigger: "reread")
+            }
+            resultRetryWorkItem = work
+            DispatchQueue.main.asyncAfter(deadline: .now() + 4, execute: work)
         }
 
         DispatchQueue.main.async {
@@ -807,6 +846,7 @@ extension ScaleClient: CBCentralManagerDelegate, CBPeripheralDelegate {
         rearmAfterTeardown = false
         sessionActive = false
         didFinalizeSession = false
+        finalizedWithoutComposition = false
         qardioMeasurementActive = false
         didRetryResultRead = false
         resultRetryWorkItem?.cancel()
@@ -998,7 +1038,7 @@ extension ScaleClient: CBCentralManagerDelegate, CBPeripheralDelegate {
                 didRetryResultRead = true
                 let work = DispatchWorkItem { [weak self] in
                     guard let self, !self.didFinalizeSession else { return }
-                    self.readQardioMeasurementJSON()
+                    self.readQardioMeasurementJSON(trigger: "retry")
                 }
                 resultRetryWorkItem = work
                 DispatchQueue.main.asyncAfter(deadline: .now() + 1, execute: work)
@@ -1032,12 +1072,13 @@ extension ScaleClient: CBCentralManagerDelegate, CBPeripheralDelegate {
                 qardioMeasurementActive = true
                 sessionActive = true
                 didFinalizeSession = false
+                finalizedWithoutComposition = false
                 didRetryResultRead = false
                 resultRetryWorkItem?.cancel()
                 status = String(localized: "Measuring…")
             case 0x06:
                 qardioMeasurementActive = false
-                readQardioMeasurementJSON()
+                readQardioMeasurementJSON(trigger: "done")
             case 0x00:
                 qardioMeasurementActive = false
             default:
@@ -1048,7 +1089,7 @@ extension ScaleClient: CBCentralManagerDelegate, CBPeripheralDelegate {
             // The only frame we act on is the "result ready" marker, a slightly
             // earlier trigger than control=06 for reading the result JSON.
             if data.count >= 4, data[0] == 0x00, data[1] == 0x00, data[2] == 0x05, data[3] == 0x06 {
-                readQardioMeasurementJSON()
+                readQardioMeasurementJSON(trigger: "marker")
             }
         default:
             log("<- \(ch.uuid): \(hex(data))")
