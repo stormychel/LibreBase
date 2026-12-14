@@ -92,19 +92,41 @@ struct LibreBaseTests {
         let defaults = freshDefaults()
         let first = try #require(QardioResult.parse(b200))
         #expect(first.resultID == "18335650007791743290529")
-        #expect(!QardioResultDedup.isRepeat(first, defaults: defaults))
-        #expect(QardioResultDedup.isRepeat(try #require(QardioResult.parse(b200)), defaults: defaults))
+        #expect(QardioResultDedup.check(first, defaults: defaults) == .new)
+        #expect(QardioResultDedup.check(try #require(QardioResult.parse(b200)), defaults: defaults) == .repeated)
         let next = try #require(QardioResult.parse(Data(#"{"id":"18335650007791743299999","weight":"71.4"}"#.utf8)))
-        #expect(!QardioResultDedup.isRepeat(next, defaults: defaults))
+        #expect(QardioResultDedup.check(next, defaults: defaults) == .new)
+    }
+
+    @Test func addsCompositionReadLaterToTheSavedWeighIn() throws {
+        let defaults = freshDefaults()
+        let savedAt = Date(timeIntervalSince1970: 1_765_600_000)
+        let early = try #require(QardioResult.parse(
+            Data(#"{"id":"1","weight":"90.2","z":"0","fat":"0","userid":"u"}"#.utf8), timestamp: savedAt))
+        #expect(early.composition == nil)
+        #expect(QardioResultDedup.check(early, defaults: defaults) == .new)
+        #expect(QardioResultDedup.check(early, defaults: defaults) == .repeated)
+        let full = try #require(QardioResult.parse(
+            Data(#"{"id":"1","weight":"90.2","z":"480","fat":"29","userid":"u"}"#.utf8)))
+        #expect(QardioResultDedup.check(full, defaults: defaults) == .addsComposition(savedAt: savedAt))
+        #expect(QardioResultDedup.check(full, defaults: defaults) == .repeated)
+    }
+
+    @Test func keepsTheLastFewResultJSONs() {
+        let defaults = freshDefaults()
+        for i in 1...12 { QardioResultLog.append("{\"n\":\(i)}", trigger: "done", defaults: defaults) }
+        let entries = QardioResultLog.entries(defaults: defaults)
+        #expect(entries.count == QardioResultLog.limit)
+        #expect(entries.last?.hasSuffix("[done] {\"n\":12}") == true)
     }
 
     @Test func skipsAnIDlessResultReadAgainSoonAfter() throws {
         let defaults = freshDefaults()
         let t = Date()
         let reading = try #require(QardioResult.parse(b100))
-        #expect(!QardioResultDedup.isRepeat(reading, now: t, defaults: defaults))
-        #expect(QardioResultDedup.isRepeat(reading, now: t.addingTimeInterval(60), defaults: defaults))
-        #expect(!QardioResultDedup.isRepeat(reading, now: t.addingTimeInterval(600), defaults: defaults))
+        #expect(QardioResultDedup.check(reading, now: t, defaults: defaults) == .new)
+        #expect(QardioResultDedup.check(reading, now: t.addingTimeInterval(60), defaults: defaults) == .repeated)
+        #expect(QardioResultDedup.check(reading, now: t.addingTimeInterval(600), defaults: defaults) == .new)
     }
 
     @Test func discardsCompositionOnImplausibleImpedance() throws {
