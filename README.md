@@ -85,7 +85,7 @@ BMI is **computed in-app**, never taken from the scale. The scale can only repor
 - lets you adjust it with a wheel picker (cm, or ft/in by locale), and
 - writes any edit back to Health, so the two never diverge.
 
-BMI is then `weight / height²`, shown only once a height is known.
+BMI is then `weight / height²`, shown only once a height is known, and saved to Apple Health with each weigh-in (Health doesn't work it out itself).
 
 ### Recon mode
 

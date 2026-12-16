@@ -74,6 +74,10 @@ final class WeighInRecorder: ObservableObject {
         Task { @MainActor in
             do {
                 try await health.saveWeight(kg: reading.weightKg, date: reading.timestamp)
+                // Same height key as the in-app BMI (#92).
+                await health.saveBMI(weightKg: reading.weightKg,
+                                     heightCm: UserDefaults.standard.double(forKey: "heightCm"),
+                                     date: reading.timestamp)
                 if let composition = reading.composition {
                     // Kept here too: Health has no types for water, muscle and bone (#86).
                     CompositionStore.shared.record(composition, weightKg: reading.weightKg,
