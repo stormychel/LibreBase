@@ -24,10 +24,12 @@ final class Health: ObservableObject {
         let fat = HKQuantityType(.bodyFatPercentage)
         let lean = HKQuantityType(.leanBodyMass)
         let heartRate = HKQuantityType(.heartRate)
+        // Health doesn't work BMI out from height and weight itself (#92).
+        let bmi = HKQuantityType(.bodyMassIndex)
         // Date of birth and sex set up a User Data scale's body composition (#60).
         let birth = HKCharacteristicType(.dateOfBirth)
         let sex = HKCharacteristicType(.biologicalSex)
-        try await store.requestAuthorization(toShare: [mass, height, fat, lean, heartRate], read: [height, mass, birth, sex])
+        try await store.requestAuthorization(toShare: [mass, height, fat, lean, heartRate, bmi], read: [height, mass, birth, sex])
     }
 
     /// Share (write) authorization for body mass. HealthKit never reveals *read*
@@ -102,7 +104,8 @@ final class Health: ObservableObject {
                                                  options: [.strictStartDate, .strictEndDate])
         let predicate = NSCompoundPredicate(andPredicateWithSubpredicates: [
             HKQuery.predicateForObjects(from: HKSource.default()), atTime])
-        for type in [HKQuantityType(.bodyFatPercentage), HKQuantityType(.leanBodyMass), HKQuantityType(.heartRate)]
+        for type in [HKQuantityType(.bodyFatPercentage), HKQuantityType(.leanBodyMass), HKQuantityType(.heartRate),
+                     HKQuantityType(.bodyMassIndex)]
         where store.authorizationStatus(for: type) == .sharingAuthorized {
             _ = try? await store.deleteObjects(of: type, predicate: predicate)
         }
@@ -127,6 +130,23 @@ final class Health: ObservableObject {
         let quantity = HKQuantity(unit: .gramUnit(with: .kilo), doubleValue: kg)
         let sample = HKQuantitySample(type: type, quantity: quantity, start: date, end: date)
         try await store.save(sample)
+    }
+
+    /// Save the weigh-in's BMI, the one the app shows (computed from the height
+    /// set in LibreBase, never the scale's), unless BMI write access is off (#92).
+    func saveBMI(weightKg: Double, heightCm: Double, date: Date) async {
+        guard let bmi = Self.bmi(weightKg: weightKg, heightCm: heightCm) else { return }
+        let type = HKQuantityType(.bodyMassIndex)
+        guard store.authorizationStatus(for: type) == .sharingAuthorized else { return }
+        let quantity = HKQuantity(unit: .count(), doubleValue: bmi)
+        try? await store.save(HKQuantitySample(type: type, quantity: quantity, start: date, end: date))
+    }
+
+    /// weight / height², rounded to one decimal like the app shows it; nil without a height.
+    static func bmi(weightKg: Double, heightCm: Double) -> Double? {
+        guard heightCm > 0, weightKg > 0 else { return nil }
+        let m = heightCm / 100
+        return (weightKg / (m * m) * 10).rounded() / 10
     }
 
     /// Save the body composition HealthKit has types for: body fat %, the lean

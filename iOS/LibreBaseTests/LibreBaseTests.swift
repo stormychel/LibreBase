@@ -112,6 +112,11 @@ struct LibreBaseTests {
         #expect(QardioResultDedup.check(full, defaults: defaults) == .repeated)
     }
 
+    @Test func computesBMIForHealth() {
+        #expect(Health.bmi(weightKg: 90.2, heightCm: 178) == 28.5)
+        #expect(Health.bmi(weightKg: 90.2, heightCm: 0) == nil)
+    }
+
     @Test func keepsTheLastFewResultJSONs() {
         let defaults = freshDefaults()
         for i in 1...12 { QardioResultLog.append("{\"n\":\(i)}", trigger: "done", defaults: defaults) }
