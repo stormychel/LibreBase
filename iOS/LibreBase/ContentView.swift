@@ -300,8 +300,13 @@ struct ContentView: View {
                     .foregroundStyle(.secondary)
             }
             .accessibilityLabel("Settings")
+            .accessibilityShowsLargeContentViewer {
+                Label("Settings", systemImage: "gearshape.fill")
+            }
         }
-        // A one-line toolbar: past this size there's no room for the title (#94).
+        // A one-line toolbar: past this size there's no room for the title
+        // (#94). Like a system bar, its items show in the Large Content Viewer
+        // (long press) instead.
         .dynamicTypeSize(...DynamicTypeSize.accessibility2)
     }
 
@@ -319,6 +324,7 @@ struct ContentView: View {
         }
         .font(.subheadline)
         .accessibilityElement(children: .combine)
+        .accessibilityShowsLargeContentViewer()
         .accessibilityLabel(scale.batteryLevelPct.map { String(localized: "Battery \($0) percent") } ?? String(localized: "Battery level unknown"))
     }
 
