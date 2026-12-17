@@ -255,6 +255,23 @@ struct ContentView: View {
 
     // MARK: - Header
 
+    private func titleRow(showsVersion: Bool) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 6) {
+            Text("LibreBase")
+                .font(.title2.bold())
+                .lineLimit(1)
+                .minimumScaleFactor(0.6)
+            if showsVersion, let version = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String {
+                Text("v\(version)")
+                    .font(.caption.weight(.light))
+                    .foregroundStyle(.secondary)
+                    .monospacedDigit()
+                    .lineLimit(1)
+                    .fixedSize()
+            }
+        }
+    }
+
     private var header: some View {
         HStack(spacing: 10) {
             Image("BrandIcon")
@@ -263,16 +280,13 @@ struct ContentView: View {
                 .frame(width: 34, height: 34)
                 .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
 
-            HStack(alignment: .firstTextBaseline, spacing: 6) {
-                Text("LibreBase")
-                    .font(.title2.bold())
-                if let version = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String {
-                    Text("v\(version)")
-                        .font(.caption.weight(.light))
-                        .foregroundStyle(.secondary)
-                        .monospacedDigit()
-                }
+            // At large text sizes the title wrapped one syllable per line (#94):
+            // drop the version first, then scale the title down rather than wrap.
+            ViewThatFits(in: .horizontal) {
+                titleRow(showsVersion: true)
+                titleRow(showsVersion: false)
             }
+            .layoutPriority(1)
 
             Spacer()
 
@@ -287,6 +301,8 @@ struct ContentView: View {
             }
             .accessibilityLabel("Settings")
         }
+        // A one-line toolbar: past this size there's no room for the title (#94).
+        .dynamicTypeSize(...DynamicTypeSize.accessibility2)
     }
 
     /// Compact battery readout (glyph + percentage, no label) shown left of the
@@ -298,6 +314,8 @@ struct ContentView: View {
             Text(batteryPercent)
                 .foregroundStyle(.secondary)
                 .monospacedDigit()
+                .lineLimit(1)
+                .fixedSize()
         }
         .font(.subheadline)
         .accessibilityElement(children: .combine)
@@ -398,9 +416,13 @@ struct ContentView: View {
                     Text(weightValue)
                         .font(.system(size: weightFontSize, weight: .bold, design: .rounded))
                         .contentTransition(.numericText())
+                        // One line at any text size, never "72." over "6" (#94).
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.4)
                     Text(weightUnit)
                         .font(.system(size: unitFontSize, weight: .semibold, design: .rounded))
                         .foregroundStyle(.white.opacity(0.85))
+                        .fixedSize()
                 }
                 .accessibilityElement(children: .combine)
                 .accessibilityLabel("\(weightValue) \(weightUnit)")
