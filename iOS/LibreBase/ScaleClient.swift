@@ -7,6 +7,7 @@
 
 import Combine
 import CoreBluetooth
+import UIKit
 import Foundation
 
 /// A single stabilized weigh-in from the scale.
@@ -56,6 +57,15 @@ final class ScaleClient: NSObject, ObservableObject {
     /// app (Home Assistant, the Qardio app) can connect to it instead.
     @Published private(set) var isPaused = UserDefaults.standard.bool(forKey: ScaleClient.pausedKey)
     static let pausedKey = "scaleConnectionPaused"
+    /// Connect only while LibreBase is open (#98): no pending connect in the
+    /// background, so another app gets the scale while LibreBase is closed.
+    @Published private(set) var connectsOnlyWhileOpen = UserDefaults.standard.bool(forKey: ScaleClient.onlyWhileOpenKey)
+    static let onlyWhileOpenKey = "connectOnlyWhileOpen"
+    /// Whether the app is on screen; set from the scene phase.
+    private var isInForeground = true
+    /// Leave the scale alone: paused, or in the background while set to connect
+    /// only while open.
+    private var staysIdle: Bool { isPaused || (connectsOnlyWhileOpen && !isInForeground) }
     @Published var batteryLevelPct: Int?
     @Published var batteryStatusLine = String(localized: "Battery: unavailable")
 
@@ -226,7 +236,7 @@ final class ScaleClient: NSObject, ObservableObject {
     /// this in the background: iOS only scans for advertised service UUIDs there,
     /// and the QardioBase advertises none.
     func armPendingConnect() {
-        guard let central, central.state == .poweredOn, !isConnected, !isPaused else { return }
+        guard let central, central.state == .poweredOn, !isConnected, !staysIdle else { return }
         guard let p = peripheral ?? knownPeripheral(in: central) else { return }
         peripheral = p
         p.delegate = self
@@ -282,7 +292,7 @@ final class ScaleClient: NSObject, ObservableObject {
     /// scan when we aren't already connected, so reconnection is automatic without
     /// the user tapping anything.
     func resumeScanning() {
-        guard let central, central.state == .poweredOn, !isConnected, !isPaused else { return }
+        guard let central, central.state == .poweredOn, !isConnected, !staysIdle else { return }
         central.scanForPeripherals(withServices: nil, options: nil)
         if lastReading == nil { status = String(localized: "Searching… step on the scale to connect") }
     }
@@ -301,6 +311,32 @@ final class ScaleClient: NSObject, ObservableObject {
         }
     }
 
+    func setConnectsOnlyWhileOpen(_ on: Bool) {
+        connectsOnlyWhileOpen = on
+        UserDefaults.standard.set(on, forKey: Self.onlyWhileOpenKey)
+    }
+
+    /// The app came on screen: reconnect if it was left idle in the background.
+    func appDidBecomeActive() {
+        isInForeground = true
+        // Scan, and queue a connect to the known scale in case it's already
+        // awake; keeps the last reading on screen, unlike startConnect.
+        resumeScanning()
+        if connectsOnlyWhileOpen { armPendingConnect() }
+    }
+
+    /// The app left the screen: leave a pending connect for background
+    /// weigh-ins (#19), or let go of the scale if set to connect only while
+    /// open (#98).
+    func appDidEnterBackground() {
+        isInForeground = false
+        if staysIdle {
+            if !isPaused { disconnectForPause() }
+        } else {
+            armPendingConnect()
+        }
+    }
+
     private func disconnectForPause() {
         connectTimeoutWorkItem?.cancel()
         resultRetryWorkItem?.cancel()
@@ -312,7 +348,9 @@ final class ScaleClient: NSObject, ObservableObject {
         }
         isConnected = false
         updateBatteryStatus(nil)
-        status = String(localized: "Paused — not connecting to the scale")
+        status = isPaused
+            ? String(localized: "Paused — not connecting to the scale")
+            : String(localized: "Searching for scale…")
     }
 
     /// Begin scanning/connecting to the scale. Call on app start or on Retry.
@@ -321,7 +359,7 @@ final class ScaleClient: NSObject, ObservableObject {
             status = String(localized: "Bluetooth unavailable")
             return
         }
-        guard !isPaused else {
+        guard !staysIdle else {
             disconnectForPause()
             return
         }
@@ -801,8 +839,10 @@ extension ScaleClient: CBCentralManagerDelegate, CBPeripheralDelegate {
     func centralManagerDidUpdateState(_ central: CBCentralManager) {
         switch central.state {
         case .poweredOn:
-            if isPaused {
-                // Paused (#96): drop whatever iOS restored and stay idle.
+            if UIApplication.shared.applicationState == .background { isInForeground = false }
+            if staysIdle {
+                // Paused (#96), or relaunched in the background while set to
+                // connect only while open (#98): drop what iOS restored, stay idle.
                 restoredFromBackground = false
                 disconnectForPause()
             } else if restoredFromBackground, let p = peripheral {
@@ -856,7 +896,7 @@ extension ScaleClient: CBCentralManagerDelegate, CBPeripheralDelegate {
 
         // One scale at a time: a pending connect can complete while a scan is
         // still running, and a second scale in range must not displace it.
-        guard !isConnected, !isPaused else { return }
+        guard !isConnected, !staysIdle else { return }
 
         // Accept a QardioBase by name or by its vendor service. Not by the standard
         // Weight Scale service alone: other brands' scales advertise it too, and a
@@ -877,7 +917,7 @@ extension ScaleClient: CBCentralManagerDelegate, CBPeripheralDelegate {
     }
 
     func centralManager(_ central: CBCentralManager, didConnect p: CBPeripheral) {
-        if isPaused {
+        if staysIdle {
             // A connect that was already under way when the user paused.
             peripheral = p
             disconnectForPause()
@@ -922,7 +962,7 @@ extension ScaleClient: CBCentralManagerDelegate, CBPeripheralDelegate {
     func centralManager(_ central: CBCentralManager, didFailToConnect p: CBPeripheral, error: Error?) {
         isConnected = false
         intentionalDisconnect = false
-        guard !isPaused else { return }
+        guard !staysIdle else { return }
         // Keep trying on our own: resume scanning so the next advertisement
         // reconnects automatically rather than stranding the user on a manual tap.
         status = String(localized: "Reconnecting… step on the scale")
@@ -933,7 +973,7 @@ extension ScaleClient: CBCentralManagerDelegate, CBPeripheralDelegate {
         if p.identifier == rejectedPeripheralID {
             rejectedPeripheralID = nil
             isConnected = false
-            guard !isPaused else { return }
+            guard !staysIdle else { return }
             central.scanForPeripherals(withServices: nil, options: nil)
             return
         }
@@ -958,9 +998,9 @@ extension ScaleClient: CBCentralManagerDelegate, CBPeripheralDelegate {
 
         // A deliberate teardown (Retry) is owned by startConnect — don't fight it
         // by re-queuing a connect to the peripheral we just dropped.
-        if intentionalDisconnect || isPaused {
+        if intentionalDisconnect || staysIdle {
             intentionalDisconnect = false
-            if rearmAfterTeardown, !isPaused {
+            if rearmAfterTeardown, !staysIdle {
                 rearmAfterTeardown = false
                 central.connect(p, options: nil)
             }
