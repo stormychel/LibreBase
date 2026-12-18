@@ -17,7 +17,7 @@ When Qardio Inc. shut down in 2025 — app delisted, servers dark — the scales
 
 </div>
 
-> **Compatibility:** works with the **original QardioBase (1st generation, model B100)** and the **QardioBase 2 (B200)**. **QardioBase X** support is experimental and unconfirmed. **Have another Qardio Base?** Please try LibreBase and tell us how it went — email **librebaseapp@michelstorms.dev** or send a capture log (see [Contributing](#contributing)). Your reports help us support more scales.
+> **Compatibility:** works with the **original QardioBase (1st generation, model B100)** and the **QardioBase 2 (B200)**. **QardioBase X** is verified by a tester. **Have another Qardio Base?** Please try LibreBase and tell us how it went — email **librebaseapp@michelstorms.dev** or send a capture log (see [Contributing](#contributing)). Your reports help us support more scales.
 
 ---
 
@@ -42,7 +42,7 @@ Important note: this app will always remain free and an Android version may be c
 ## Requirements
 
 - iPhone running iOS 26.5 or later.
-- A **QardioBase (1st generation, B100)** or **QardioBase 2 (B200)** smart scale. QardioBase X support is experimental; see [Supported hardware](#supported-hardware).
+- A **QardioBase (1st generation, B100)** or **QardioBase 2 (B200)** smart scale. QardioBase X is verified by a tester; see [Supported hardware](#supported-hardware).
 - To build and run on a device: Xcode 26+ and an Apple Developer account (HealthKit requires a provisioned device, not the simulator, for real data).
 
 ## Build & run
@@ -101,7 +101,7 @@ LibreBase has no servers, no analytics, and no network code. Everything happens 
 |-------|--------|
 | QardioBase (1st gen, B100) | ✅ Tested — weight → Health works |
 | QardioBase 2 (B200) | ✅ Verified by a tester — same profile as the B100 |
-| QardioBase X (BX00) | 🧪 Experimental — standard SIG profile with a User Data consent step; implemented from captures, not yet confirmed on a real scale (#41) |
+| QardioBase X (BX00) | ✅ Verified by a tester — standard SIG profile with a User Data consent step; weight, body fat, water, muscle and pulse reach the app and Apple Health (#41) |
 
 Body composition comes from the scale's own result JSON: **body fat %** and the **lean body mass** derived from it are saved to Apple Health; water, muscle and bone are shown in the app only (HealthKit has no types for them). It is skipped when the scale reports an implausible impedance — weigh in barefoot.
 
