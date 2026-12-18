@@ -188,13 +188,13 @@ struct ContentView: View {
             // iOS suspends BLE scans in the background; re-arm one on return so the
             // scale reconnects on its own without the user tapping Reconnect.
             if phase == .active {
-                scale.resumeScanning()
+                scale.appDidBecomeActive()
                 // Date of birth or sex may have changed in Health meanwhile.
                 updateScaleUserProfile()
             }
             // Leave a connection request pending so the next step-on wakes the
             // app and records the weigh-in without it being opened. See #19.
-            if phase == .background { scale.armPendingConnect() }
+            if phase == .background { scale.appDidEnterBackground() }
         }
         .onChange(of: heightCm) { _, _ in updateScaleUserProfile() }
         .onChange(of: autoSaveToHealth) { _, isOn in
@@ -570,6 +570,18 @@ struct ContentView: View {
             ))
                 .padding(.vertical, 14)
                 .padding(.horizontal, 16)
+
+            // Leaves the scale to another app while LibreBase is closed (#98).
+            if !scale.isPaused {
+                Divider().padding(.leading, 16)
+
+                Toggle("Only while LibreBase is open", isOn: Binding(
+                    get: { scale.connectsOnlyWhileOpen },
+                    set: { scale.setConnectsOnlyWhileOpen($0) }
+                ))
+                    .padding(.vertical, 14)
+                    .padding(.horizontal, 16)
+            }
 
             Divider().padding(.leading, 16)
 
