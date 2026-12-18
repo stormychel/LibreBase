@@ -143,7 +143,7 @@ struct ContentView: View {
                     // dropped (it powers down after each weigh-in), offer a manual
                     // reconnect. The no-reading disconnected case is handled inside
                     // the hero, so this only covers "result shown, link dropped".
-                    if !scale.isConnected && scale.lastReading != nil {
+                    if !scale.isConnected && !scale.isPaused && scale.lastReading != nil {
                         Button {
                             scale.startConnect()
                         } label: {
@@ -473,6 +473,30 @@ struct ContentView: View {
                         .font(.footnote)
                         .foregroundStyle(.white.opacity(0.8))
                 }
+            } else if scale.isPaused {
+                // Paused (#96): another app has the scale; say so plainly.
+                Image(systemName: "pause.circle")
+                    .font(.system(size: 52, weight: .light))
+                    .foregroundStyle(.white)
+                Text("Paused")
+                    .font(.title2.weight(.bold))
+                    .foregroundStyle(.white)
+                Text("LibreBase isn't connecting to your scale, so another app can use it.")
+                    .font(.subheadline)
+                    .foregroundStyle(.white.opacity(0.85))
+                    .multilineTextAlignment(.center)
+                Button {
+                    scale.setPaused(false)
+                } label: {
+                    Label("Resume", systemImage: "play.fill")
+                        .font(.headline)
+                        .foregroundStyle(Brand.teal)
+                        .padding(.horizontal, 28)
+                        .padding(.vertical, 13)
+                        .background(.white, in: Capsule())
+                        .shadow(color: Brand.deep.opacity(0.25), radius: 8, y: 4)
+                }
+                .padding(.top, 8)
             } else if scale.isConnected {
                 // Connected and idle: the scale is reachable, so inviting a
                 // step-on is honest.
@@ -539,6 +563,16 @@ struct ContentView: View {
 
     private var settingsCard: some View {
         VStack(spacing: 0) {
+            // Off frees the scale for another app, such as Home Assistant (#96).
+            Toggle("Connect to scale", isOn: Binding(
+                get: { !scale.isPaused },
+                set: { scale.setPaused(!$0) }
+            ))
+                .padding(.vertical, 14)
+                .padding(.horizontal, 16)
+
+            Divider().padding(.leading, 16)
+
             Toggle("Auto-save to Apple Health", isOn: $autoSaveToHealth)
                 .padding(.vertical, 14)
                 .padding(.horizontal, 16)
