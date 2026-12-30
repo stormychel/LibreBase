@@ -66,7 +66,12 @@ final class ScaleClient: NSObject, ObservableObject {
     /// Leave the scale alone: paused, or in the background while set to connect
     /// only while open.
     private var staysIdle: Bool { isPaused || (connectsOnlyWhileOpen && !isInForeground) }
+    /// The connected scale's battery level; nil while disconnected.
     @Published var batteryLevelPct: Int?
+    /// The last level the scale reported, kept across disconnects and launches:
+    /// the scale drops the link shortly after a weigh-in (#100).
+    @Published private(set) var lastBatteryLevelPct = UserDefaults.standard.object(forKey: ScaleClient.lastBatteryLevelKey) as? Int
+    static let lastBatteryLevelKey = "lastBatteryLevel"
     @Published var batteryStatusLine = String(localized: "Battery: unavailable")
 
     // MARK: - Recon (Phase 1)
@@ -415,13 +420,15 @@ final class ScaleClient: NSObject, ObservableObject {
 
     // MARK: - Battery
 
-    private func updateBatteryStatus(_ level: Int?) {
+    func updateBatteryStatus(_ level: Int?) {
         guard let level = level else {
             batteryLevelPct = nil
             batteryStatusLine = String(localized: "Battery: unavailable")
             return
         }
         batteryLevelPct = level
+        lastBatteryLevelPct = level
+        UserDefaults.standard.set(level, forKey: Self.lastBatteryLevelKey)
         if level <= 10 {
             batteryStatusLine = String(localized: "Battery: \(level)% (Critical)")
         } else if level <= 20 {

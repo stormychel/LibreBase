@@ -404,4 +404,21 @@ struct LibreBaseTests {
         #expect(keys.count == 1)
         #expect(abs(weights[0].kg - 91.85) < 0.0001)
     }
+
+    // MARK: - Last known battery level (#100)
+
+    @Test func batteryLevelOutlivesTheConnection() {
+        let key = ScaleClient.lastBatteryLevelKey
+        let saved = UserDefaults.standard.object(forKey: key)
+        defer { UserDefaults.standard.set(saved, forKey: key) }
+        UserDefaults.standard.removeObject(forKey: key)
+
+        let scale = ScaleClient()
+        #expect(scale.lastBatteryLevelPct == nil)
+        scale.updateBatteryStatus(58)
+        scale.updateBatteryStatus(nil) // the scale disconnected
+        #expect(scale.batteryLevelPct == nil)
+        #expect(scale.lastBatteryLevelPct == 58)
+        #expect(ScaleClient().lastBatteryLevelPct == 58) // after a relaunch
+    }
 }

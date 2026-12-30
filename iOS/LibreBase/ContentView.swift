@@ -325,7 +325,7 @@ struct ContentView: View {
         .font(.subheadline)
         .accessibilityElement(children: .combine)
         .accessibilityShowsLargeContentViewer()
-        .accessibilityLabel(scale.batteryLevelPct.map { String(localized: "Battery \($0) percent") } ?? String(localized: "Battery level unknown"))
+        .accessibilityLabel(batteryAccessibilityLabel)
     }
 
     // MARK: - Unattributed weigh-ins (#61)
@@ -393,8 +393,17 @@ struct ContentView: View {
         .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
     }
 
+    /// The connected scale's level, or the last one it reported (#100).
+    private var shownBatteryPct: Int? { scale.batteryLevelPct ?? scale.lastBatteryLevelPct }
+
+    private var batteryAccessibilityLabel: String {
+        if let pct = scale.batteryLevelPct { return String(localized: "Battery \(pct) percent") }
+        if let pct = scale.lastBatteryLevelPct { return String(localized: "Battery \(pct) percent when last connected") }
+        return String(localized: "Battery level unknown")
+    }
+
     private var batterySymbol: String {
-        guard let pct = scale.batteryLevelPct else { return "battery.0percent" }
+        guard let pct = shownBatteryPct else { return "battery.0percent" }
         switch pct {
         case ..<15:  return "battery.25percent"
         case ..<55:  return "battery.50percent"
@@ -404,13 +413,15 @@ struct ContentView: View {
     }
 
     private var batteryPercent: String {
-        guard let pct = scale.batteryLevelPct else { return "—" }
+        guard let pct = shownBatteryPct else { return "—" }
         return "\(pct)%"
     }
 
     private var batteryTint: Color {
-        guard let pct = scale.batteryLevelPct else { return .secondary }
-        return pct <= 20 ? .orange : Brand.teal
+        guard let pct = shownBatteryPct else { return .secondary }
+        if pct <= 20 { return .orange }
+        // Grey while disconnected: the level is from the last connection.
+        return scale.batteryLevelPct == nil ? .secondary : Brand.teal
     }
 
     // MARK: - Hero card
