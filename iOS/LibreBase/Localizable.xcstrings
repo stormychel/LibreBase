@@ -295,6 +295,34 @@
         }
       }
     },
+    "Battery %lld percent when last connected": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Batterie %lld Prozent bei der letzten Verbindung"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Batería al %lld por ciento en la última conexión"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Batterie %lld pour cent lors de la dernière connexion"
+          }
+        },
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Batterij %lld procent bij de laatste verbinding"
+          }
+        }
+      }
+    },
     "Battery level unknown": {
       "localizations": {
         "de": {
